@@ -39,8 +39,8 @@ def per_thread(u, u2info, reload, mode):
                 y_pred, y_pred_general, y_pred_specific = classifier.add_data(raw_q, item['raw_d'], eeg, anno, item['motion'] in ['land'])
             else:
                 tmp_mean = np.mean(classifier.y_pred) if len(classifier.y_pred) > 20 else 0.4482
-                simple_classifier.para['anno'][0]['loc'] = tmp_mean - 0.04
-                simple_classifier.para['anno'][1]['loc'] = tmp_mean + 0.04
+                simple_classifier.para['anno'][0]['loc'] = tmp_mean
+                simple_classifier.para['anno'][1]['loc'] = tmp_mean
                 y_pred = simple_classifier.add_data(raw_q, item['raw_d'], eeg, anno, item['motion'] in ['land'])
                 y_pred_specific = y_pred
                 y_pred_general = y_pred
