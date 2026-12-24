@@ -3,7 +3,8 @@ import numpy as np
 import json
 from sklearn.metrics import roc_auc_score
 import random
-from system.system_client import Eeg_classifier, Simulator_classifier
+from system.system_client import Eeg_classifier
+from eeg_validity import has_eeg
 seed = 2021
 random.seed(seed)
 np.random.seed(seed)
@@ -19,9 +20,9 @@ def per_thread(u, u2info, reload, mode):
     re = {'land_all':[], 'serp':[], 'serp_all':[]}
     raw_q2raw_d2info = u2info[u]['raw_q2raw_d2info']
     classifier = Eeg_classifier(u)
-    simple_classifier = Simulator_classifier()
-    simple_classifier.shot = 500
-    idx2eeg = json.load(open(f'../release/idx2eeg/{u}.json'))
+    re['skipped_empty'] = {'serp': 0, 'land': 0}
+    with open(f'../release/idx2eeg/{u}.json') as f:
+        idx2eeg = json.load(f)
     idx_sets = []
     for raw_q in raw_q2raw_d2info.keys():
         d2score = {}
@@ -31,25 +32,26 @@ def per_thread(u, u2info, reload, mode):
                 idx_sets.append(idx)
             else:
                 continue    
-            if item['motion'] in ['serp']:   
+            eeg = idx2eeg.get(str(idx))
+            motion = item['motion']
+            if not has_eeg(eeg):
+                re['skipped_empty'][motion] += 1
+                continue
+            anno = int(item['score'] > (2 if motion == 'land' else 1))
+            prediction = classifier.add_data(raw_q, item['raw_d'], eeg, anno, motion == 'land')
+            if prediction is None:
+                re['skipped_empty'][motion] += 1
+                continue
+            if motion == 'serp':
                 d2score[item['raw_d']] = item['score']
-            eeg = idx2eeg[str(idx)]
-            anno = 1 if item['score'] > 1 and item['motion'] in ['serp'] or item['score'] > 2 and item['motion'] in ['land'] else 0
-            if len(eeg['fs']) > 0:
-                y_pred, y_pred_general, y_pred_specific = classifier.add_data(raw_q, item['raw_d'], eeg, anno, item['motion'] in ['land'])
-            else:
-                tmp_mean = np.mean(classifier.y_pred) if len(classifier.y_pred) > 20 else 0.4482
-                simple_classifier.para['anno'][0]['loc'] = tmp_mean
-                simple_classifier.para['anno'][1]['loc'] = tmp_mean
-                y_pred = simple_classifier.add_data(raw_q, item['raw_d'], eeg, anno, item['motion'] in ['land'])
-                y_pred_specific = y_pred
-                y_pred_general = y_pred
+            y_pred, y_pred_general, y_pred_specific = prediction
             idx2eeg_score[idx] = y_pred
             y_pred_all[f"{item['motion']}_specific"].append(y_pred_specific)
             y_pred_all[f"{item['motion']}_general"].append(y_pred_general)
             y_true_list[item['motion']].append(anno)
             y_pred_list[item['motion']].append(y_pred)
-        classifier.add_label(raw_q, d2score)
+        if d2score:
+            classifier.add_label(raw_q, d2score)
         if len(y_true_list['serp']) > 0:
             if np.std(y_true_list['serp']) > 0:
                 re['serp'].append(roc_auc_score(y_true_list['serp'], y_pred_list['serp']))
@@ -59,11 +61,15 @@ def per_thread(u, u2info, reload, mode):
             y_pred_list['serp'] = []
     y_true_all['land'] = y_true_list['land']
     y_pred_all['land'] = y_pred_list['land']
-    re['land_all'] = roc_auc_score(y_true_all['land'], y_pred_all['land'])
-    re['serp_all'] = roc_auc_score(y_true_all['serp'], y_pred_all['serp'])
-    print(u, 'serp per task:', np.mean(re['serp']), 'serp all:', roc_auc_score(y_true_all['serp'], y_pred_all['serp']), 'landing page all:', roc_auc_score(y_true_all['land'], y_pred_all['land']) if len(y_true_all['land']) > 0 else '-')
+    for motion in ('land', 'serp'):
+        labels = y_true_all[motion]
+        re[motion + '_all'] = roc_auc_score(labels, y_pred_all[motion]) if len(set(labels)) > 1 else None
+    print(u, 'skipped empty EEG:', re['skipped_empty'], 'serp per task:',
+          np.mean(re['serp']) if re['serp'] else None, 'serp all:', re['serp_all'],
+          'landing page all:', re['land_all'])
 
-    json.dump(idx2eeg_score, open(f'../release/idx2eeg_score/{u}.json', 'w'))
+    with open(f'../release/idx2eeg_score/{u}.json', 'w') as f:
+        json.dump(idx2eeg_score, f)
     re['serp_info'] = [y_true_all['serp'], y_pred_all['serp'], y_pred_all['serp_specific'], y_pred_all['serp_general']]
     re['land_info'] = [y_true_all['land'], y_pred_all['land'], y_pred_all['land_specific'], y_pred_all['land_general']]
     return re
@@ -82,9 +88,15 @@ def load_eeg2(u2info, reload= False, mode = ''):
     pool.close()
     pool.join()
     for i, task in enumerate(task_list):
-        all_metric_dic[u_list[i]] = task.get()
+        result = task.get()
+        if result is not None:
+            all_metric_dic[u_list[i]] = result
     for key in ['serp', 'serp_all', 'land_all']:
-        print(key, np.mean(list([np.mean(value[key]) for value in all_metric_dic.values()])))
+        values = [np.mean(r[key]) for r in all_metric_dic.values()
+                  if r[key] is not None and (key != 'serp' or r[key])]
+        print(key, np.mean(values) if values else None)
+    if len(all_metric_dic) != len(u_list):
+        return  # Do not overwrite complete metrics on a partial cache hit.
     json.dump(all_metric_dic, open(f'../results/part0_eeg_prediction_performance.json', 'w'))
 
 if __name__ == '__main__':

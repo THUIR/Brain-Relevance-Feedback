@@ -1,4 +1,5 @@
 import json
+from eeg_validity import has_eeg
 import tqdm
 import numpy as np
 import pickle
@@ -21,6 +22,8 @@ def load_data():
                     if idx in considered_idx:
                         continue
                     considered_idx.append(idx)
+                    if not has_eeg(eeg_data.get(idx)):
+                        continue
 
                     if len(np.array(eeg_data[idx]['raw']).shape) != 2 or np.array(eeg_data[idx]['raw']).shape[1] != 2000:
                         continue
@@ -48,7 +51,11 @@ def load_data2():
                     if idx in considered_idx:
                         continue
                     considered_idx.append(idx)
+                    if not has_eeg(eeg_data.get(idx)):
+                        continue
 
+                    if len(eeg_data[idx]['fs']) < 2:
+                        continue
                     if len(np.array(eeg_data[idx]['raw']).shape) != 2 or np.array(eeg_data[idx]['raw']).shape[1] < 2000:
                         continue
                     rel = str(item['score'])

@@ -4,6 +4,11 @@ import numpy as np
 from scipy.stats import ttest_rel
 import matplotlib.pyplot as plt
 
+def auc_or_nan(labels, scores):
+    # Keep paired participants aligned even when one condition has no AUC.
+    return roc_auc_score(labels, scores) if len(set(labels)) > 1 else np.nan
+
+
 def evaluate(eeg_performance, dis_select = '2'):
     metric = {'combined':[],'presonalized':[],'generalized':[],'serp':[], 'land':[], 'combined_cold_start':[], 'presonalized_cold_start':[],'generalized_cold_start':[],'presonalized_serp':[],'presonalized_land':[],'generalized_serp':[],'generalized_land':[]}
     for u in eeg_performance.keys():
@@ -16,41 +21,41 @@ def evaluate(eeg_performance, dis_select = '2'):
         if  flag == False:
             y_pred = eeg_performance[u]['serp_info'][1] + eeg_performance[u]['land_info'][1]
             y_true = eeg_performance[u]['serp_info'][0] + eeg_performance[u]['land_info'][0]
-            metric['combined'].append(roc_auc_score(y_true, y_pred))
-            metric['combined_cold_start'].append(roc_auc_score(y_true[:100], y_pred[:100]))
+            metric['combined'].append(auc_or_nan(y_true, y_pred))
+            metric['combined_cold_start'].append(auc_or_nan(y_true[:100], y_pred[:100]))
 
             y_pred = eeg_performance[u]['serp_info'][2] + eeg_performance[u]['land_info'][2]
-            y_pred = [np.mean(y_pred) for i in range(40)] + y_pred[40:]
-            metric['presonalized'].append(roc_auc_score(y_true, y_pred))
-            metric['presonalized_cold_start'].append(roc_auc_score(y_true[:100], y_pred[:100]))
+            y_pred = [np.mean(y_pred) for i in range(min(40, len(y_pred)))] + y_pred[40:]
+            metric['presonalized'].append(auc_or_nan(y_true, y_pred))
+            metric['presonalized_cold_start'].append(auc_or_nan(y_true[:100], y_pred[:100]))
 
             y_pred = eeg_performance[u]['serp_info'][3] + eeg_performance[u]['land_info'][3]
-            metric['generalized'].append(roc_auc_score(y_true, y_pred))
-            metric['generalized_cold_start'].append(roc_auc_score(y_true[:100], y_pred[:100]))
+            metric['generalized'].append(auc_or_nan(y_true, y_pred))
+            metric['generalized_cold_start'].append(auc_or_nan(y_true[:100], y_pred[:100]))
 
             y_pred = eeg_performance[u]['serp_info'][1]
             y_true = eeg_performance[u]['serp_info'][0]
-            metric['serp'].append(roc_auc_score(y_true, y_pred))
+            metric['serp'].append(auc_or_nan(y_true, y_pred))
             
             y_pred = eeg_performance[u]['land_info'][1]
             y_true = eeg_performance[u]['land_info'][0]
-            metric['land'].append(roc_auc_score(y_true, y_pred))    
+            metric['land'].append(auc_or_nan(y_true, y_pred))
 
             y_pred = eeg_performance[u]['serp_info'][2]
             y_true = eeg_performance[u]['serp_info'][0]
-            metric['presonalized_serp'].append(roc_auc_score(y_true, y_pred))
+            metric['presonalized_serp'].append(auc_or_nan(y_true, y_pred))
 
             y_pred = eeg_performance[u]['land_info'][2]
             y_true = eeg_performance[u]['land_info'][0]
-            metric['presonalized_land'].append(roc_auc_score(y_true, y_pred))
+            metric['presonalized_land'].append(auc_or_nan(y_true, y_pred))
             
             y_pred = eeg_performance[u]['serp_info'][3]
             y_true = eeg_performance[u]['serp_info'][0]
-            metric['generalized_serp'].append(roc_auc_score(y_true, y_pred))
+            metric['generalized_serp'].append(auc_or_nan(y_true, y_pred))
 
             y_pred = eeg_performance[u]['land_info'][3]
             y_true = eeg_performance[u]['land_info'][0]
-            metric['generalized_land'].append(roc_auc_score(y_true, y_pred)) 
+            metric['generalized_land'].append(auc_or_nan(y_true, y_pred))
             
             if u.startswith('2_'):
                 print(u, metric['combined'][-1])
@@ -62,9 +67,12 @@ def print_result(dis_select = '2'):
     metric = evaluate(eeg_performance, dis_select)    
 
     for key in metric.keys():
-        print(key, np.mean(metric[key]), np.std(metric[key]))
+        valid = [v for v in metric[key] if np.isfinite(v)]
+        print(key, np.mean(valid) if valid else None, np.std(valid) if valid else None)
     for testing_pair in [['combined', 'presonalized'],['combined', 'generalized'],['combined_cold_start', 'presonalized_cold_start'],['combined_cold_start', 'generalized_cold_start'], ['generalized_serp', 'presonalized_serp'], ['generalized_land', 'presonalized_land'], ]:
-        p=ttest_rel(metric[testing_pair[0]], metric[testing_pair[1]]).pvalue
+        x, y = (np.asarray(metric[k]) for k in testing_pair)
+        paired = np.isfinite(x) & np.isfinite(y)
+        p = ttest_rel(x[paired], y[paired]).pvalue if paired.sum() >= 2 else np.nan
         print(f'{testing_pair[0]} vs {testing_pair[1]}: p={p}')
 
 
@@ -138,15 +146,6 @@ def print_non_click_result():
         if u.startswith('2') == False:
             u2idx2score[u] = json.load(open(f'../release/idx2eeg_score/{u}.json'))
 
-    u2mean_score = {}
-    u2std_score = {}
-
-    for u in u2idx2score.keys():
-        u2mean_score[u] = np.mean(list(u2idx2score[u].values()))
-        u2std_score[u] = np.std(list(u2idx2score[u].values()))
-
-
-    from sklearn.metrics import roc_auc_score
     u2auc = {}
 
     for u in u2info.keys():
@@ -191,11 +190,14 @@ def print_non_click_result():
                             info_list[0] = u2idx2score[u][str(item['idx'])] 
                         info_list[2] = item['score']
                     d2score[d] = info_list
+                    if str(idx) not in u2idx2score[u]:
+                        continue
                     if item['motion'] == 'serp' and info_list[1] == 0:
                         y_pred['non-click'] += [info_list[0]]
                         y_true['non-click'] += [1 if info_list[2] > 1 else 0]
-            u2auc[u] = roc_auc_score(y_true['non-click'], y_pred['non-click'])
-    print('non-click auc: ', np.mean(list(u2auc.values())))
+            if len(set(y_true['non-click'])) > 1:
+                u2auc[u] = roc_auc_score(y_true['non-click'], y_pred['non-click'])
+    print('non-click auc: ', np.mean(list(u2auc.values())) if u2auc else None)
 
 if __name__ == '__main__':
     # print brain decoding results

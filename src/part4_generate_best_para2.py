@@ -1,3 +1,4 @@
+from eeg_validity import scored_feedback
 import json
 import numpy as np
 import tqdm
@@ -19,6 +20,8 @@ def para_search(u2info, user_list, file_name, mode):
 
     u2q2ddd2para = {}
     for u in user_list:
+        with open(f'../release/idx2eeg_score/{u}.json') as f:
+            scores = json.load(f)
         idx = 0
         for raw_q in tqdm.tqdm(u2info[u]['raw_q2info'].keys()):
             q = u2info[u]['raw_q2info'][raw_q]['q']
@@ -33,6 +36,11 @@ def para_search(u2info, user_list, file_name, mode):
                         if d not in now_d_list:
                             future_d_list.append(d)               
                             future_d_score.append(int(intent) in anno[q][d]['anno'])
+                    interactions = u2info[u]['raw_q2task2info'][raw_q][raw_d]['interactions']
+                    now_d_list, _ = scored_feedback(
+                        now_d_list, interactions, scores, use_land=False)
+                    if not now_d_list:
+                        continue
                     if len(future_d_score) < 2 or np.std(future_d_score) == 0:
                         continue
                     best_para = None
@@ -46,7 +54,7 @@ def para_search(u2info, user_list, file_name, mode):
                         if performance > best_performance:
                             best_performance = performance
                             best_para = paras
-                    ddd = '_'.join(sorted(now_d_list))
+                    ddd = '_'.join(sorted(u2info[u]['raw_q2task2info'][raw_q][raw_d]['now_d_list']))
                     add2dic(u2q2ddd2para, u, q, ddd, best_para) # dic1, u, q, ddd, para
                     idx += 1
             elif mode == 'asynchronize':
@@ -56,6 +64,10 @@ def para_search(u2info, user_list, file_name, mode):
                     now_d_score = []
                     now_d_score2_dic = {}
                     interactions = u2info[u]['raw_q2task2info'][raw_q][raw_d]['interactions']
+                    now_d_list, interactions = scored_feedback(
+                        now_d_list, interactions, scores, use_land=True)
+                    if not now_d_list:
+                        continue
                     d2score = {}
                     for d in interactions.keys():
                         goon = False
@@ -90,7 +102,7 @@ def para_search(u2info, user_list, file_name, mode):
                         if performance > best_performance:
                             best_performance = performance
                             best_para = paras
-                    ddd = '_'.join(sorted(now_d_list))
+                    ddd = '_'.join(sorted(u2info[u]['raw_q2task2info'][raw_q][raw_d]['now_d_list']))
                     add2dic(u2q2ddd2para, u, q, ddd, best_para) # dic1, u, q, ddd, para
                     idx += 1
     return u2q2ddd2para
@@ -101,6 +113,8 @@ def get_best_performance(u2info, user_list, file_name, mode):
 
     u2q2ddd2para = {}
     for u in user_list:
+        with open(f'../release/idx2eeg_score/{u}.json') as f:
+            scores = json.load(f)
         idx = 0
         for raw_q in tqdm.tqdm(u2info[u]['raw_q2info'].keys()):
             q = u2info[u]['raw_q2info'][raw_q]['q']
@@ -115,6 +129,11 @@ def get_best_performance(u2info, user_list, file_name, mode):
                         if d not in now_d_list:
                             future_d_list.append(d)               
                             future_d_score.append(int(intent) in anno[q][d]['anno'])
+                    interactions = u2info[u]['raw_q2task2info'][raw_q][raw_d]['interactions']
+                    now_d_list, _ = scored_feedback(
+                        now_d_list, interactions, scores, use_land=False)
+                    if not now_d_list:
+                        continue
                     if len(future_d_score) < 2 or np.std(future_d_score) == 0:
                         continue
                     best_para = None
@@ -127,7 +146,7 @@ def get_best_performance(u2info, user_list, file_name, mode):
                         if performance > best_performance:
                             best_performance = performance
                             best_para = paras
-                    ddd = '_'.join(sorted(now_d_list))
+                    ddd = '_'.join(sorted(u2info[u]['raw_q2task2info'][raw_q][raw_d]['now_d_list']))
                     add2dic(u2q2ddd2para, u, q, ddd, best_para) # dic1, u, q, ddd, para
                     idx += 1
             elif mode == 'asynchronize':
@@ -137,6 +156,10 @@ def get_best_performance(u2info, user_list, file_name, mode):
                     now_d_score = []
                     now_d_score2_dic = {}
                     interactions = u2info[u]['raw_q2task2info'][raw_q][raw_d]['interactions']
+                    now_d_list, interactions = scored_feedback(
+                        now_d_list, interactions, scores, use_land=True)
+                    if not now_d_list:
+                        continue
                     d2score = {}
                     for d in interactions.keys():
                         goon = False
@@ -173,7 +196,7 @@ def get_best_performance(u2info, user_list, file_name, mode):
                         if performance > best_performance:
                             best_performance = performance
                             best_para = paras
-                    ddd = '_'.join(sorted(now_d_list))
+                    ddd = '_'.join(sorted(u2info[u]['raw_q2task2info'][raw_q][raw_d]['now_d_list']))
                     add2dic(u2q2ddd2para, u, q, ddd, best_para) # dic1, u, q, ddd, para
                     idx += 1
     return u2q2ddd2para

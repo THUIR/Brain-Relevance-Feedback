@@ -12,6 +12,7 @@ from classifier import Base_models
 import random
 import os
 import joblib
+from eeg_validity import has_eeg
 from sklearn import preprocessing
 
 # 不用normalizer了，注意之后可以看看normalizer会不会更好
@@ -81,8 +82,8 @@ class Eeg_classifier():
         if question_id not in self.q2d2info.keys():
             return
         for d in self.q2d2info[question_id].keys():
-            if len(y) > d:
-                filtered_y.append(y[d])
+            if (d in y if isinstance(y, dict) else 0 <= d < len(y)):
+                filtered_y.extend([y[d]] * len(self.q2d2info[question_id][d]['x']))
                 self.x += self.q2d2info[question_id][d]['x']
                 self.y_pred += self.q2d2info[question_id][d]['y_pred']
                 self.y_pred_general += self.q2d2info[question_id][d]['y_pred_general']
@@ -90,7 +91,7 @@ class Eeg_classifier():
             else:
                 print('length of y not match')
 
-        y = [filtered_y[i//2] for i in range(len(filtered_y)*2)]
+        y = filtered_y
         self.y += y # shot数量和data数量不一致！
         self.y_true += self.label2binary(y)
         self.current_epoch += len(y) * 2
@@ -118,6 +119,8 @@ class Eeg_classifier():
         return y_pred, y_pred_general, y_pred_specific
 
     def add_data(self, question_id, doc_id,  x, anno = 0, land = False):
+        if not has_eeg(x):
+            return None
         # wait until the mopdel prepared
         if self.trainer != None:
             self.trainer.join()
@@ -128,7 +131,7 @@ class Eeg_classifier():
                 x[i] = my_std.fit_transform(x[i]).tolist()
         else:
             x = preprocessed(x, self.normalized, None)
-        if type(x) == type(None):
+        if not has_eeg(x):
             return None
         x = self.topography_invariant(x)
         y_pred, y_pred_general, y_pred_specific = self.predict(x)
@@ -223,9 +226,6 @@ class Re_ranker():
             self.eeg_classifier = Eeg_classifier()
         elif mode == 'simulation':
             self.eeg_classifier = Simulator_classifier()
-        # 备用的分类器
-        self.simple_classifier = Simulator_classifier()
-        self.simple_classifier.shot = 500
         self.mode_type = mode_type
         self.offline_alpha = 0.9
         self.offline_click = 1.0
@@ -246,24 +246,36 @@ class Re_ranker():
     # click: 1代表点击(land) 0代表非点击(serp)
     # eeg: None代表没信号，否则给出信号
     def update_status(self, question_id, pos, d, click, eeg, anno = 0):
+        score = self.get_satisfaction(question_id, pos, eeg, anno) if eeg is not None else None
+        if score is None and self.mode != 'simulation':
+            if d in self.future_d_list:
+                self.future_d_list.remove(d)
+            return
         if d not in self.now_d_list:
             self.now_d_list.append(d)
             self.d2info[d] = {'serp':-1,'land':-1}
-            del self.future_d_list[self.future_d_list.index(d)]
+            if d in self.future_d_list:
+                self.future_d_list.remove(d)
             info_list = [0, 0, 0, 0]
             # eeg, click, click(land也算), eeg(land)
         else:
             info_list = self.d2score[d]
         # serp
-        if type(eeg) != type(None):
-            info_list[0] = self.get_satisfaction(question_id, pos, eeg, anno)
+        if score is not None:
+            info_list[0] = score
         self.d2score[d] = info_list
     
     def update_land(self, question_id, pos, d, eeg, anno = 0):
+        score = self.get_satisfaction(question_id, pos, eeg, 1 if anno > 2 else 0, land = True) if eeg is not None else None
+        if score is None and self.mode != 'simulation':
+            if d in self.future_d_list:
+                self.future_d_list.remove(d)
+            return
         if d not in self.now_d_list:
             self.now_d_list.append(d)
             self.d2info[d] = {'serp':-1,'land':-1}
-            del self.future_d_list[self.future_d_list.index(d)]
+            if d in self.future_d_list:
+                self.future_d_list.remove(d)
             info_list = [0, 0, 0, 0]
             # eeg, click, click(land也算), eeg(land)
         else:
@@ -275,8 +287,8 @@ class Re_ranker():
             info_list[1] = 0 # sometimes 1?
             info_list[2] = 1
         self.d2info[d]['land'] = anno
-        if type(eeg) != type(None):
-            info_list[3] = self.get_satisfaction(question_id, pos, eeg, 1 if anno > 2 else 0, land = True)
+        if score is not None:
+            info_list[3] = score
         self.d2score[d] = info_list
 
     def update_labels(self, question_id, y, testing = False):
@@ -326,26 +338,12 @@ class Re_ranker():
         return [item[0] for item in self.now_d_score]
 
     def get_satisfaction(self, question_id, doc_id, eeg, anno = 0, land = False):
-        if random.random() > 0.0:
-            if type(eeg) != type(None):
-                re = self.eeg_classifier.add_data(question_id, doc_id, eeg, anno, land) 
-                if type(re) != type(None):
-                    try:
-                        re = float(re)
-                        return re
-                    except:
-                        print('re', re)
-                        inputs = ''
-                        while inputs != 'continue':
-                            try:
-                                print(eval(inputs))
-                            except Exception as e:
-                                print(e)
-                            inputs = input()
-        tmp_mean = np.mean(self.eeg_classifier.y_pred) if len(self.eeg_classifier.y_pred) > 20 else 0.4482
-        self.simple_classifier.para['anno'][0]['loc'] = tmp_mean - 0.3
-        self.simple_classifier.para['anno'][1]['loc'] = tmp_mean + 0.5
-        return self.simple_classifier.add_data(question_id, doc_id, eeg, anno)
+        if self.mode != 'simulation' and not has_eeg(eeg):
+            return None
+        result = self.eeg_classifier.add_data(question_id, doc_id, eeg, anno, land)
+        if result is None:
+            return None
+        return float(result[0] if isinstance(result, tuple) else result)
 
     def bert_qm_init(self, q2d2score, q, now_d_list, future_d_list, d2score, click_gamma, eeg_gamma, kd = 10, kc = 10):
         now_d_list_bert_score = [[d,q2d2score[q][d]['score']] for d in now_d_list]

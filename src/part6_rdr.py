@@ -1,3 +1,4 @@
+from eeg_validity import scored_feedback
 import json
 import copy
 import argparse
@@ -51,10 +52,12 @@ for u in user_list:
 u2mean_score = {}
 u2std_score = {}
 for u in u2idx2score.keys():
+    if not u2idx2score[u]:
+        continue
     u2mean_score[u] = np.mean(list(u2idx2score[u].values()))
     u2std_score[u] = np.std(list(u2idx2score[u].values()))
-general_mean = np.mean(list(u2mean_score.values()))
-general_std = np.mean(list(u2std_score.values()))
+general_mean = np.mean(list(u2mean_score.values())) if u2mean_score else None
+general_std = np.mean(list(u2std_score.values())) if u2std_score else None
 
 anno = json.load(open('../release/mode/anno.json'))
 
@@ -71,12 +74,16 @@ for u in user_list:
         raw_d = max([int(raw_d) for raw_d in u2info[u]['raw_q2task2info'][raw_q].keys()])
         for raw_d in [str(raw_d)]:
             now_d_list = u2info[u]['raw_q2task2info'][raw_q][raw_d]['now_d_list']
+            interactions = u2info[u]['raw_q2task2info'][raw_q][raw_d]['interactions']
+            now_d_list, interactions = scored_feedback(
+                now_d_list, interactions, u2idx2score[u], use_land=True)
+            if not now_d_list:
+                continue
             now_d_score = []
             for d in now_d_list:           
                 now_d_score.append(int(intent) in anno[q][d]['anno'])
             now_d_score2 = []
             # use user annotation as gd
-            interactions = u2info[u]['raw_q2task2info'][raw_q][raw_d]['interactions']
 
             d2score = {}
             now_d_score2_dic = {}
@@ -97,8 +104,6 @@ for u in user_list:
                         if goon:
                             info_list[1] = 1
                         break
-                if goon == False:
-                    info_list[0] = general_mean
                 d2score[interactions[d][0]['d']] = info_list
             for d in now_d_list:
                 try:
@@ -122,7 +127,7 @@ for u in user_list:
             num_click = np.sum([item[1] for item in d2score.values()])
             try:
                 dic_para = q2subset2para[q]
-                for ddd in sorted(now_d_list):
+                for ddd in sorted(u2info[u]['raw_q2task2info'][raw_q][raw_d]['now_d_list']):
                     dic_para = dic_para[ddd]
                 dic_para = dic_para['para']
                 if type(dic_para) == dict:
