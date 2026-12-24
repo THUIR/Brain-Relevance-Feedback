@@ -1,4 +1,5 @@
-"""Shared missing-EEG policy. A numeric score of zero is valid."""
+"""Shared missing-EEG policy. A numeric score of zero is valid.
+The prrvious version uses data sampled from the positive or negative distribution when the required data is missing, this version fixed it."""
 import numpy as np
 
 
